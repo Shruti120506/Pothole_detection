@@ -1,4 +1,5 @@
 import os
+import subprocess
 import urllib.request
 import streamlit as st
 import cv2
@@ -38,14 +39,28 @@ with tab2:
         cap = cv2.VideoCapture(tfile.name)
         w, h = int(cap.get(3)), int(cap.get(4))
         fps = cap.get(5) or 25.0
-        out_path = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4").name
-        out = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+
+        raw_path = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4").name
+        final_path = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4").name
+        out = cv2.VideoWriter(raw_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+
         with st.spinner("Detecting potholes in video..."):
             while cap.isOpened():
                 ret, frame = cap.read()
                 if not ret:
                     break
                 out.write(model(frame, verbose=False)[0].plot())
-        cap.release()
-        out.release()
-        st.video(out_path)
+            cap.release()
+            out.release()
+
+            # Convert to H.264 so Chrome/Safari/mobile browsers can play it
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", raw_path, "-vcodec", "libx264", "-pix_fmt", "yuv420p", final_path],
+                check=True
+            )
+
+        with open(final_path, "rb") as f:
+            video_bytes = f.read()
+
+        st.video(video_bytes)
+        st.download_button("Download Detected Video", data=video_bytes, file_name="potholes_detected.mp4", mime="video/mp4")
