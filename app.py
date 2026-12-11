@@ -39,25 +39,39 @@ with tab2:
         cap = cv2.VideoCapture(tfile.name)
         w, h = int(cap.get(3)), int(cap.get(4))
         fps = cap.get(5) or 25.0
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+
+        # Process every 2nd frame for 2x speedup on CPU
+        frame_skip = 2
+        out_fps = max(fps / frame_skip, 10.0)
 
         raw_path = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4").name
         final_path = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4").name
-        out = cv2.VideoWriter(raw_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+        out = cv2.VideoWriter(raw_path, cv2.VideoWriter_fourcc(*"mp4v"), out_fps, (w, h))
 
-        with st.spinner("Detecting potholes in video..."):
-            while cap.isOpened():
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                out.write(model(frame, verbose=False)[0].plot())
-            cap.release()
-            out.release()
+        progress_bar = st.progress(0, text="Processing video frames...")
+        frame_idx = 0
 
-            # Convert to H.264 so Chrome/Safari/mobile browsers can play it
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", raw_path, "-vcodec", "libx264", "-pix_fmt", "yuv420p", final_path],
-                check=True
-            )
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if frame_idx % frame_skip == 0:
+                annotated_frame = model(frame, imgsz=416, verbose=False)[0].plot()
+                out.write(annotated_frame)
+            frame_idx += 1
+            if frame_idx % 10 == 0:
+                progress_bar.progress(min(frame_idx / total_frames, 1.0), text=f"Processed {frame_idx}/{total_frames} frames...")
+
+        cap.release()
+        out.release()
+        progress_bar.progress(1.0, text="Encoding video for browser playback...")
+
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", raw_path, "-vcodec", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", final_path],
+            check=True
+        )
+        progress_bar.empty()
 
         with open(final_path, "rb") as f:
             video_bytes = f.read()
